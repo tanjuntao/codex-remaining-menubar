@@ -6,7 +6,6 @@ import SwiftUI
 final class MenuBarController: NSObject {
     private static let panelSize = NSSize(width: 340, height: 820)
     private static let panelSpacing: CGFloat = 6
-    private static let fullUsageURL = URL(string: "https://chatgpt.com/codex/settings/usage")!
 
     private let statusItem: NSStatusItem
     private let panel: MenuBarPanel
@@ -27,12 +26,6 @@ final class MenuBarController: NSObject {
         super.init()
 
         if let button = statusItem.button {
-            button.image = NSImage(
-                systemSymbolName: "gauge.with.dots.needle.33percent",
-                accessibilityDescription: "Codex Usage"
-            )
-            button.imagePosition = .imageLeading
-            button.title = " —"
             button.target = self
             button.action = #selector(togglePopover)
             button.sendAction(on: [.leftMouseUp])
@@ -40,21 +33,25 @@ final class MenuBarController: NSObject {
 
         configurePanel()
 
-        viewModel.$snapshot
-            .combineLatest(
-                viewModel.$isRefreshing,
-                viewModel.$errorMessage,
-                viewModel.$menuBarDisplayMode
-            )
-            .combineLatest(viewModel.$hasFreshQuotaData)
-            .sink { [weak self] values, hasFreshQuotaData in
-                let (snapshot, isRefreshing, errorMessage, displayMode) = values
+        let codex = viewModel.$snapshot.map { $0?.mostConstrainedRemainingPercent }
+            .combineLatest(viewModel.$isRefreshing, viewModel.$errorMessage, viewModel.$hasFreshQuotaData)
+        let gemini = viewModel.$geminiSnapshot.map { $0?.mostConstrainedRemainingPercent }
+            .combineLatest(viewModel.$isRefreshingGemini, viewModel.$geminiErrorMessage, viewModel.$hasFreshGeminiQuotaData)
+
+        viewModel.$selectedProvider
+            .combineLatest(viewModel.$menuBarDisplayMode, codex, gemini)
+            .sink { [weak self] provider, displayMode, codex, gemini in
+                let (remainingPercent, isRefreshing, errorMessage, hasFreshQuotaData) = provider == .codex ? codex : gemini
                 self?.updateStatusItem(
-                    snapshot: snapshot,
-                    isRefreshing: isRefreshing,
-                    errorMessage: errorMessage,
-                    displayMode: displayMode,
-                    hasFreshQuotaData: hasFreshQuotaData
+                    provider: provider,
+                    presentation: .make(
+                        provider: provider,
+                        remainingPercent: remainingPercent,
+                        isRefreshing: isRefreshing,
+                        errorMessage: errorMessage,
+                        displayMode: displayMode,
+                        hasFreshQuotaData: hasFreshQuotaData
+                    )
                 )
             }
             .store(in: &cancellables)
@@ -141,7 +138,9 @@ final class MenuBarController: NSObject {
         case "r":
             Task { await viewModel.refresh() }
         case "u":
-            NSWorkspace.shared.open(Self.fullUsageURL)
+            if let url = viewModel.selectedProvider.fullUsageURL {
+                NSWorkspace.shared.open(url)
+            }
         default:
             return false
         }
@@ -183,26 +182,14 @@ final class MenuBarController: NSObject {
         }
     }
 
-    private func updateStatusItem(
-        snapshot: UsageSnapshot?,
-        isRefreshing: Bool,
-        errorMessage: String?,
-        displayMode: MenuBarDisplayMode,
-        hasFreshQuotaData: Bool
-    ) {
+    private func updateStatusItem(provider: UsageProvider, presentation: MenuBarStatusPresentation) {
         guard let button = statusItem.button else { return }
-        let presentation = MenuBarStatusPresentation.make(
-            snapshot: snapshot,
-            isRefreshing: isRefreshing,
-            errorMessage: errorMessage,
-            displayMode: displayMode,
-            hasFreshQuotaData: hasFreshQuotaData
-        )
+        button.setAccessibilityLabel(provider.panelTitle)
 
         if let iconName = presentation.iconName {
             button.image = NSImage(
                 systemSymbolName: iconName,
-                accessibilityDescription: "Codex Usage"
+                accessibilityDescription: provider.panelTitle
             )
             button.imagePosition = .imageLeading
         } else {
@@ -226,6 +213,24 @@ struct MenuBarStatusPresentation: Equatable {
         displayMode: MenuBarDisplayMode,
         hasFreshQuotaData: Bool
     ) -> Self {
+        make(
+            provider: .codex,
+            remainingPercent: snapshot?.mostConstrainedRemainingPercent,
+            isRefreshing: isRefreshing,
+            errorMessage: errorMessage,
+            displayMode: displayMode,
+            hasFreshQuotaData: hasFreshQuotaData
+        )
+    }
+
+    static func make(
+        provider: UsageProvider,
+        remainingPercent: Int?,
+        isRefreshing: Bool,
+        errorMessage: String?,
+        displayMode: MenuBarDisplayMode,
+        hasFreshQuotaData: Bool
+    ) -> Self {
         let iconName: String?
         if displayMode == .percentageOnly {
             iconName = nil
@@ -234,7 +239,7 @@ struct MenuBarStatusPresentation: Equatable {
         } else if !hasFreshQuotaData, isRefreshing {
             iconName = "arrow.triangle.2.circlepath"
         } else {
-            iconName = "gauge.with.dots.needle.33percent"
+            iconName = provider.menuBarIconName
         }
 
         if let errorMessage {
@@ -243,23 +248,23 @@ struct MenuBarStatusPresentation: Equatable {
                 title: displayMode == .iconOnly ? "" : " !",
                 toolTip: errorMessage
             )
-        } else if hasFreshQuotaData, let remaining = snapshot?.mostConstrainedRemainingPercent {
+        } else if hasFreshQuotaData, let remaining = remainingPercent {
             return Self(
                 iconName: iconName,
                 title: displayMode == .iconOnly ? "" : " \(remaining)%",
-                toolTip: "Codex 剩余额度 \(remaining)%"
+                toolTip: "\(provider.displayName) 剩余额度 \(remaining)%"
             )
         } else if isRefreshing {
             return Self(
                 iconName: iconName,
                 title: displayMode == .iconOnly ? "" : " …",
-                toolTip: "正在读取 Codex Usage"
+                toolTip: "正在读取 \(provider.panelTitle)"
             )
         } else {
             return Self(
                 iconName: iconName,
                 title: displayMode == .iconOnly ? "" : " —",
-                toolTip: "Codex Usage"
+                toolTip: provider.panelTitle
             )
         }
     }

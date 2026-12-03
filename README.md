@@ -1,6 +1,6 @@
 # Codex Remaining
 
-一个轻量的原生 macOS 菜单栏应用，通过本机 `codex app-server` 展示 ChatGPT 账户中的 Codex 剩余额度。无需反复打开 Usage 页面，即可在菜单栏快速确认当前最紧张的额度窗口和重置时间。
+一个轻量的原生 macOS 菜单栏应用，通过本机 `codex app-server` 展示 ChatGPT 账户中的 Codex 剩余额度，也可读取 Google Antigravity 的 Gemini 额度。无需反复打开 Usage 页面，即可在菜单栏快速确认当前最紧张的额度窗口和重置时间。
 
 [下载最新版本](https://github.com/tanjuntao/codex-remaining-menubar/releases/latest)
 
@@ -11,7 +11,7 @@
 
 ## 功能亮点
 
-- 在菜单栏直接显示最紧张额度窗口的剩余百分比
+- 弹窗顶部可切换 Codex / Gemini，应用会记住上一次选择，并同步更新菜单栏的图标、剩余百分比和提示
 - 支持“图标 + 百分比”“仅图标”“仅百分比”三种菜单栏展示方式
 - 弹窗依次展示 Codex 7 天剩余窗口、可重置次数和 Token 消耗三张卡片；可在首张卡片中展开其他额度窗口
 - 展示已用/剩余比例、窗口长度和按本机时间显示的具体重置日期与时刻
@@ -20,10 +20,10 @@
 - 每根柱上方显示用量；每日明细直接展示为 GitHub 风格日历图，悬停时显示日期和当天消耗。所有消耗量统一以 M（百万 Token）为单位
 - 复用 Codex App Server 管理的 ChatGPT 登录状态
 - 未登录时发起官方 ChatGPT 浏览器登录
-- 每 5 分钟自动刷新，并监听额度变化通知
+- 每 5 分钟刷新当前选中的提供方，并监听 Codex 额度变化通知
 - 缓存最后一次成功结果；刷新失败时弹窗保留旧数据，菜单栏改为警告状态
-- 支持登录时启动和打开完整 Usage 页面
-- 支持 `⌘R` 刷新、`⌘U` 打开完整 Usage、`⌘W` 关闭面板和 `⌘Q` 退出
+- 支持登录时启动
+- 支持 `⌘R` 刷新、`⌘U` 打开当前提供方的用量或订阅页面、`⌘W` 关闭面板和 `⌘Q` 退出
 
 ## 下载与安装
 
@@ -46,8 +46,8 @@ shasum -a 256 -c Codex-Remaining-<version>.dmg.sha256
 - macOS 13 或更高版本
 - Xcode Command Line Tools
 - Swift 6.0 或更高版本
-- 已安装支持 `app-server` 的 Codex CLI
-- 已登录 ChatGPT/Codex；未登录时也可从应用内发起登录
+- 查看 Codex 额度需要安装支持 `app-server` 的 Codex CLI，并登录 ChatGPT/Codex。也可以在应用内发起登录
+- 实时刷新 Gemini 额度需要启动并登录 Google Antigravity
 
 可以先确认本地工具链：
 
@@ -135,7 +135,11 @@ git push origin v0.1.0
 
 ## 数据与隐私
 
-应用不会读取 ChatGPT Cookie、不会提取 Keychain Token，也不会保存访问令牌。登录、访问令牌刷新和 Usage 请求都由本机 Codex App Server 负责。应用缓存渲染所需的额度与 Token 统计结果，缓存位于自己的 Application Support 目录。
+应用不会读取 ChatGPT Cookie、不会提取 Keychain Token，也不会保存访问令牌。Codex 的登录、访问令牌刷新和 Usage 请求都由本机 Codex App Server 负责。应用缓存渲染所需的额度与 Token 统计结果，缓存位于自己的 Application Support 目录。
+
+### Gemini 额度
+
+先启动并登录 Google Antigravity，再在弹窗顶部选择 Gemini。实时额度由 Antigravity 桌面应用的本机回环服务提供，不需要安装 agy CLI，也无需读取 Keychain 或浏览器 Cookie。应用仅在本机请求中使用 Antigravity 的 CSRF 令牌，不保存令牌。Antigravity 退出后，弹窗仍可显示上次成功缓存的额度。菜单栏优先显示 Gemini 模型池中最低的剩余百分比，其他模型的额度可在卡片中展开。
 
 ### 每日 Token 统计
 
@@ -153,7 +157,7 @@ git push origin v0.1.0
 
 ## 已知边界
 
-- 这里只展示 Codex App Server 返回的 Codex/ChatGPT 剩余额度与 Token 活动统计，不代表 OpenAI Platform API 组织用量；Token 消耗量不能直接换算为剩余额度百分比。
+- Codex 额度和 Token 活动统计对应 ChatGPT 账户。OpenAI Platform API 组织用量由平台单独统计，Token 消耗量不能直接换算为剩余额度百分比。
 - App Server 协议会随 Codex CLI 版本演进；解析器会忽略未知字段，但重大协议升级可能需要适配。
 - GitHub Release 中的应用使用 ad-hoc 签名且未经 Apple Notarization，用户首次启动必须在系统设置中手动放行。
 - Mac App Store 沙箱会限制启动外部 CLI 和复用 `~/.codex`，因此当前仅采用 GitHub Release 直接分发。

@@ -7,35 +7,31 @@ struct UsagePopoverView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            header
+            VStack(alignment: .leading, spacing: 10) {
+                header
+                Picker("额度提供方", selection: $viewModel.selectedProvider) {
+                    ForEach(UsageProvider.allCases) { provider in
+                        Text(provider.displayName).tag(provider)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+            }
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    if viewModel.needsSignIn {
-                        signInState
-                    } else {
-                        if let snapshot = viewModel.snapshot {
-                            quotaCard(snapshot)
-                            ResetCreditsBanner(snapshot: snapshot)
-                        } else if viewModel.isRefreshing {
-                            loadingState
-                        } else {
-                            emptyState
-                        }
-
-                        TokenUsageCard(
-                            snapshot: viewModel.tokenUsage,
-                            isRefreshing: viewModel.isRefreshing,
-                            errorMessage: viewModel.tokenUsageError
-                        )
+                    switch viewModel.selectedProvider {
+                    case .codex: codexContent
+                    case .gemini: geminiContent
                     }
 
-                    if let errorMessage = viewModel.errorMessage {
+                    if let errorMessage = viewModel.activeErrorMessage {
                         errorBanner(errorMessage)
                     }
                 }
                 .padding(.vertical, 1)
             }
+            .id(viewModel.selectedProvider)
 
             Divider()
             footer
@@ -46,14 +42,14 @@ struct UsagePopoverView: View {
 
     private var header: some View {
         HStack(spacing: 9) {
-            Image(systemName: "gauge.with.dots.needle.33percent")
+            Image(systemName: viewModel.selectedProvider.menuBarIconName)
                 .font(.system(size: 19, weight: .semibold))
                 .foregroundStyle(.tint)
 
-            Text("Codex Usage")
+            Text(viewModel.selectedProvider.panelTitle)
                 .font(.system(size: 17, weight: .semibold))
 
-            if let plan = viewModel.snapshot?.limits.compactMap(\.planType).first {
+            if let plan = viewModel.activePlanBadge {
                 planBadge(plan)
             }
 
@@ -61,7 +57,7 @@ struct UsagePopoverView: View {
 
             VStack(alignment: .trailing, spacing: 2) {
                 HStack(spacing: 5) {
-                    if viewModel.isRefreshing {
+                    if viewModel.activeIsRefreshing {
                         ProgressView()
                             .controlSize(.small)
                     }
@@ -74,16 +70,74 @@ struct UsagePopoverView: View {
                     .buttonStyle(.borderless)
                     .keyboardShortcut("r", modifiers: .command)
                     .help("刷新 (⌘R)")
-                    .disabled(viewModel.isRefreshing)
+                    .disabled(viewModel.activeIsRefreshing)
                 }
 
-                if let fetchedAt = viewModel.snapshot?.fetchedAt {
+                if let fetchedAt = viewModel.activeFetchedAt {
                     Text("\(fetchedAt.formatted(date: .omitted, time: .shortened)) 更新")
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private var codexContent: some View {
+        if viewModel.needsSignIn {
+            signInState
+        } else {
+            if let snapshot = viewModel.snapshot {
+                quotaCard(snapshot)
+                ResetCreditsBanner(snapshot: snapshot)
+            } else if viewModel.isRefreshing {
+                loadingState("正在读取使用额度…")
+            } else {
+                emptyState
+            }
+
+            TokenUsageCard(
+                snapshot: viewModel.tokenUsage,
+                isRefreshing: viewModel.isRefreshing,
+                errorMessage: viewModel.tokenUsageError
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var geminiContent: some View {
+        if let snapshot = viewModel.geminiSnapshot {
+            GeminiQuotaCard(snapshot: snapshot)
+        } else if viewModel.isRefreshingGemini {
+            loadingState("正在读取 Gemini 额度…")
+        } else {
+            geminiEmptyState
+        }
+    }
+
+    private var geminiEmptyState: some View {
+        let appURL = URL(fileURLWithPath: "/Applications/Antigravity.app", isDirectory: true)
+        return VStack(spacing: 8) {
+            Image(systemName: UsageProvider.gemini.menuBarIconName)
+                .font(.system(size: 28))
+                .foregroundStyle(.secondary)
+            Text("暂时没有 Gemini 额度数据")
+                .font(.callout)
+            Text("请确认 Google Antigravity 已启动并登录")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            HStack {
+                Button("重新检测") {
+                    Task { await viewModel.refresh() }
+                }
+                if FileManager.default.fileExists(atPath: appURL.path) {
+                    Button("打开 Antigravity") {
+                        NSWorkspace.shared.openApplication(at: appURL, configuration: .init(), completionHandler: nil)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 130)
     }
 
     private func quotaCard(_ snapshot: UsageSnapshot) -> some View {
@@ -201,10 +255,10 @@ struct UsagePopoverView: View {
         .frame(maxWidth: .infinity, minHeight: 130)
     }
 
-    private var loadingState: some View {
+    private func loadingState(_ message: String) -> some View {
         VStack(spacing: 10) {
             ProgressView()
-            Text("正在读取使用额度…")
+            Text(message)
                 .font(.callout)
                 .foregroundStyle(.secondary)
         }
@@ -280,15 +334,15 @@ struct UsagePopoverView: View {
 
             HStack {
                 Button {
-                    if let url = URL(string: "https://chatgpt.com/codex/settings/usage") {
+                    if let url = viewModel.selectedProvider.fullUsageURL {
                         NSWorkspace.shared.open(url)
                     }
                 } label: {
-                    Label("完整 Usage", systemImage: "arrow.up.right.square")
+                    Label(viewModel.selectedProvider.fullUsageLabel, systemImage: "arrow.up.right.square")
                 }
                 .buttonStyle(.bordered)
                 .keyboardShortcut("u", modifiers: .command)
-                .help("打开完整 Usage (⌘U)")
+                .help("打开\(viewModel.selectedProvider.fullUsageLabel) (⌘U)")
 
                 Spacer()
 

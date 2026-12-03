@@ -44,6 +44,29 @@ struct UsageCache {
         try? fileManager.removeItem(at: tokenUsageURL)
     }
 
+    func loadGeminiQuota() -> GeminiQuotaSnapshot? {
+        guard let data = try? Data(contentsOf: geminiQuotaURL) else { return nil }
+        return try? JSONDecoder().decode(GeminiQuotaSnapshot.self, from: data)
+    }
+
+    func saveGeminiQuota(_ snapshot: GeminiQuotaSnapshot) {
+        do {
+            try fileManager.createDirectory(at: geminiQuotaURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let data = try JSONEncoder().encode(snapshot)
+            try data.write(to: geminiQuotaURL, options: .atomic)
+        } catch {
+            // A cache write failure must not hide a successful response.
+        }
+    }
+
+    func clearGeminiQuota() {
+        try? fileManager.removeItem(at: geminiQuotaURL)
+    }
+
+    private var geminiQuotaURL: URL {
+        cacheURL.deletingLastPathComponent().appendingPathComponent("gemini-usage-cache.json")
+    }
+
     private var tokenUsageURL: URL {
         cacheURL.deletingLastPathComponent().appendingPathComponent("token-usage-cache.json")
     }
