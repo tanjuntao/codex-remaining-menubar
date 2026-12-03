@@ -123,9 +123,11 @@ struct UsagePopoverView: View {
                 .foregroundStyle(.secondary)
             Text("暂时没有 Gemini 额度数据")
                 .font(.callout)
-            Text("请确认 Google Antigravity 已启动并登录")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            if viewModel.geminiErrorMessage == nil {
+                Text("请确认 Google Antigravity 已启动并登录")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             HStack {
                 Button("重新检测") {
                     Task { await viewModel.refresh() }

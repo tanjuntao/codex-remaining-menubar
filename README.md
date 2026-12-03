@@ -47,7 +47,7 @@ shasum -a 256 -c Codex-Remaining-<version>.dmg.sha256
 - Xcode Command Line Tools
 - Swift 6.0 或更高版本
 - 查看 Codex 额度需要安装支持 `app-server` 的 Codex CLI，并登录 ChatGPT/Codex。也可以在应用内发起登录
-- 实时刷新 Gemini 额度需要启动并登录 Google Antigravity
+- 实时刷新 Gemini 额度需要运行已登录的 Antigravity 桌面应用，或有已登录的 Google 官方 Antigravity CLI
 
 可以先确认本地工具链：
 
@@ -139,7 +139,7 @@ git push origin v0.1.0
 
 ### Gemini 额度
 
-先启动并登录 Google Antigravity，再在弹窗顶部选择 Gemini。实时额度由 Antigravity 桌面应用的本机回环服务提供，不需要安装 agy CLI，也无需读取 Keychain 或浏览器 Cookie。应用仅在本机请求中使用 Antigravity 的 CSRF 令牌，不保存令牌。Antigravity 退出后，弹窗仍可显示上次成功缓存的额度。菜单栏优先显示 Gemini 模型池中最低的剩余百分比，其他模型的额度可在卡片中展开。
+在弹窗顶部选择 Gemini。应用优先从已启动并登录的 Antigravity 桌面应用的本机回环服务读取额度。桌面服务不可用时，如果本机有 Google 官方 Antigravity CLI（1.1.11 或更新版本），应用会读取 CLI 的结构化额度报告，界面会标明来源。CLI 使用自己的登录状态，菜单栏应用无需读取 Keychain 或浏览器 Cookie。Finder 启动的应用会查找常见 CLI 路径，也可用绝对路径设置 `ANTIGRAVITY_CLI_PATH`。刷新失败后，弹窗仍可显示上次成功缓存的额度。菜单栏优先显示 Gemini 模型池中最低的剩余百分比，其他模型的额度直接显示在同一张卡片里。
 
 ### 每日 Token 统计
 

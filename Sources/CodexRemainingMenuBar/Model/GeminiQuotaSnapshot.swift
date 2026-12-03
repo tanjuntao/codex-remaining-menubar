@@ -1,6 +1,9 @@
 import Foundation
 
 struct GeminiQuotaSnapshot: Codable, Equatable, Sendable {
+    enum Source: String, Codable, Sendable { case cli }
+
+    let source: Source?
     let pools: [QuotaPool]
     let planName: String?
     let accountEmail: String?
@@ -105,6 +108,7 @@ extension GeminiQuotaSnapshot {
             if $0.isGemini != $1.isGemini { return $0.isGemini }
             return $0.displayName < $1.displayName
         }
+        source = nil
         planName = Self.firstText([plan?["name"], planInfo?["name"], planInfo?["planName"], plan?["tierId"], planInfo?["tier"]],
                                   excludingUnspecifiedTier: true)
         accountEmail = Self.firstText([root["accountEmail"], root["email"]])
@@ -159,7 +163,69 @@ extension GeminiQuotaSnapshot {
             plan?["planName"], plan?["displayName"], plan?["tierName"], plan?["teamsTier"]
         ], excludingUnspecifiedTier: true)
         accountEmail = Self.firstText([status?["email"]])
+        source = nil
         self.fetchedAt = fetchedAt
+    }
+
+    init(cliUsageReport data: Data, fetchedAt: Date = Date()) throws {
+        let result = try JSONDecoder().decode(JSONValue.self, from: data)
+        guard let root = result.objectValue, root["status"]?.stringValue == "SUCCESS",
+              let command = root["command"]?.objectValue, command["name"]?.stringValue == "usage",
+              let payload = command["data"]?.objectValue else { throw GeminiQuotaParsingError.invalidRoot }
+
+        let groups: [QuotaPool] = Self.array(payload["groups"]).enumerated().compactMap { index, value in
+            guard let group = value.objectValue else { return nil }
+            let name = Self.firstText([group["displayName"], group["name"]]) ?? "额度"
+            let id = "cli-\(name)-\(index)"
+            var seenBuckets = Set<String>()
+            let windows = Self.array(group["buckets"]).compactMap { value -> QuotaWindow? in
+                guard let bucket = value.objectValue, bucket["disabled"]?.boolValue != true,
+                      let bucketID = Self.firstText([bucket["bucketId"], bucket["bucket_id"], bucket["id"]]),
+                      let fraction = Self.cliRemainingFraction(bucket), (0...1).contains(fraction),
+                      seenBuckets.insert(bucketID).inserted else { return nil }
+                let cadence = Self.firstText([bucket["window"]])?.lowercased()
+                let label: String
+                let duration: Int?
+                switch cadence {
+                case "5h", "five_hour", "session":
+                    label = "5 小时窗口"
+                    duration = 300
+                case "weekly":
+                    label = "每周窗口"
+                    duration = 10_080
+                default:
+                    label = Self.firstText([bucket["displayName"], bucket["name"]]) ?? "当前额度"
+                    duration = nil
+                }
+                return QuotaWindow(
+                    id: "\(id)-\(bucketID)", label: label, remainingFraction: fraction,
+                    resetsAt: Self.resetDate(Self.resetValue(bucket["reset_time"] ?? bucket["resetTime"])),
+                    durationMinutes: duration
+                )
+            }
+            guard !windows.isEmpty else { return nil }
+            return QuotaPool(id: id, displayName: name, groupName: nil,
+                             isGemini: Self.isGemini(name: name, id: id, allowGoogleName: true), windows: windows)
+        }
+        guard !groups.isEmpty else { throw GeminiQuotaParsingError.noQuotaData }
+
+        pools = groups.filter(\.isGemini) + groups.filter { !$0.isGemini }
+        source = .cli
+        planName = nil
+        accountEmail = nil
+        self.fetchedAt = fetchedAt
+    }
+
+    private static func cliRemainingFraction(_ bucket: [String: JSONValue]) -> Double? {
+        let remaining = bucket["remaining"]?.objectValue
+        if let fraction = bucket["remaining_fraction"]?.doubleValue ?? bucket["remainingFraction"]?.doubleValue
+            ?? remaining?["remaining_fraction"]?.doubleValue ?? remaining?["remainingFraction"]?.doubleValue {
+            return fraction
+        }
+        guard let type = remaining?["case"]?.stringValue, type == "remainingFraction" || type == "remaining_fraction" else {
+            return nil
+        }
+        return remaining?["value"]?.doubleValue
     }
 
     private static func summaryWindow(_ value: JSONValue, id: String, grouped: Bool) -> QuotaWindow? {

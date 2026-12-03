@@ -52,7 +52,7 @@ final class UsageViewModel: ObservableObject {
 
     init(
         client: any CodexUsageClient = CodexAppServerClient(),
-        geminiClient: any GeminiUsageClient = AntigravityLocalClient(),
+        geminiClient: any GeminiUsageClient = AntigravityQuotaClient(),
         cache: UsageCache = UsageCache(),
         userDefaults: UserDefaults = .standard
     ) {

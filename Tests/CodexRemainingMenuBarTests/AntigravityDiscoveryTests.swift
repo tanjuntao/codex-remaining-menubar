@@ -20,6 +20,66 @@ struct AntigravityDiscoveryTests {
         #expect(processes.map(\.httpsServerPort) == [nil, 42002, nil])
     }
 
+    @Test func discoversHyphenatedDesktopLanguageServers() throws {
+        let processes = try AntigravityProcessDiscovery.discoverProcesses(from: """
+          345 /Applications/Antigravity.app/Contents/MacOS/Antigravity
+          346 "/Applications/Antigravity IDE.app/Contents/Resources/extensions/antigravity/bin/language-server" --app_data_dir antigravity-ide --csrf_token=fixture-ide
+          347 /Applications/Antigravity.app/Contents/Resources/bin/language-server --csrf_token "fixture-app" --https_server_port=43009
+          800 /opt/shared/bin/language_server_macos_arm --app_data_dir="/fixture/antigravity" --csrf_token=fixture-shared
+          999 /usr/bin/example --path=/Applications/Antigravity.app/Contents/Resources/bin/language-server --csrf_token=fixture-unrelated
+        """)
+        #expect(processes.map(\.pid) == [347, 346, 800])
+        #expect(processes.map(\.csrfToken) == ["fixture-app", "fixture-ide", "fixture-shared"])
+        #expect(processes.first?.httpsServerPort == 43009)
+    }
+
+    @Test func distinguishesDesktopStartupFromUnavailableServerCredentials() throws {
+        let app = "345 /Applications/Antigravity.app/Contents/MacOS/Antigravity"
+        #expect(throws: AntigravityProcessDiscovery.Unavailable.languageServerNotReady) {
+            try AntigravityProcessDiscovery.discoverProcesses(from: app)
+        }
+        let server = "346 /Applications/Antigravity.app/Contents/Resources/bin/language-server --https_server_port 43009"
+        #expect(throws: AntigravityProcessDiscovery.Unavailable.missingCSRFToken) {
+            try AntigravityProcessDiscovery.discoverProcesses(from: app + "\n" + server)
+        }
+        let unrelated = "999 /usr/bin/example --path=/Applications/Antigravity.app/Contents/MacOS/Antigravity"
+        #expect(try AntigravityProcessDiscovery.discoverProcesses(from: unrelated).isEmpty)
+    }
+
+    @Test func findsTheBundledChildWhenPsDoesNotShowItsExecutablePath() throws {
+        let output = """
+          505 /Applications/Antigravity.app/Contents/MacOS/Antigravity
+          548 (language_server)
+        """
+        let childPath = "/Applications/Antigravity.app/Contents/Resources/bin/language_server"
+        let processes = try AntigravityProcessDiscovery.discoverProcesses(from: output) { parentPID in
+            #expect(parentPID == 505)
+            return [
+                .init(pid: 550, executablePath: "/Applications/Other.app/Contents/MacOS/language_server",
+                      arguments: ["language_server", "--csrf_token=unrelated"]),
+                .init(pid: 548, executablePath: childPath,
+                      arguments: ["language_server", "--csrf_token=fixture-child", "--https_server_port", "43102"])
+            ]
+        }
+        #expect(processes.map(\.pid) == [548])
+        #expect(processes.first?.csrfToken == "fixture-child")
+        #expect(processes.first?.httpsServerPort == 43102)
+        #expect(processes.first?.commandLine == childPath)
+    }
+
+    @Test func kernelArgumentParsingStopsBeforeEnvironment() {
+        let count: Int32 = 4
+        var bytes = withUnsafeBytes(of: count) { Array($0) }
+        bytes += Array("/Applications/Antigravity.app/Contents/Resources/bin/language_server".utf8)
+        bytes += [0, 0, 0]
+        for field in ["language_server", "--data_dir", "", "--csrf_token=fixture-child", "ENVIRONMENT=ignored"] {
+            bytes += Array(field.utf8)
+            bytes.append(0)
+        }
+        let arguments = AntigravityProcessDiscovery.parseKernelArguments(bytes)
+        #expect(arguments == ["language_server", "--data_dir", "", "--csrf_token=fixture-child"])
+    }
+
     @Test func lsofOutputKeepsOnlyAcceptedListeningTCPBindings() {
         let ports = AntigravityProcessDiscovery.parseListeningPorts(from: """
         COMMAND  PID USER FD TYPE DEVICE SIZE/OFF NODE NAME
@@ -135,6 +195,21 @@ struct AntigravityLocalClientTests {
         #expect(requests.isEmpty)
     }
 
+    @Test func desktopDiscoveryFailuresReachTheUserBeforeMakingRPCs() async {
+        let transport = FixtureRPCTransport([])
+        let app = "345 /Applications/Antigravity.app/Contents/MacOS/Antigravity"
+        let starting = AntigravityLocalClient(inspector: FixtureProcessInspector(processes: [], psOutput: app),
+                                             transport: transport)
+        await #expect(throws: AntigravityLocalClient.ClientError.languageServerNotReady) { try await starting.fetchQuota() }
+
+        let missingToken = "346 /Applications/Antigravity.app/Contents/Resources/bin/language-server"
+        let detected = AntigravityLocalClient(inspector: FixtureProcessInspector(processes: [], psOutput: missingToken),
+                                             transport: transport)
+        await #expect(throws: AntigravityLocalClient.ClientError.missingCSRFToken) { try await detected.fetchQuota() }
+        let requests = await transport.requests
+        #expect(requests.isEmpty)
+    }
+
     @Test(arguments: [401, 403, 400])
     func authenticationFailureTakesPriorityOverUnparseableQuota(status: Int) async {
         let inspector = FixtureProcessInspector(processes: [server(https: 42003)])
@@ -200,8 +275,12 @@ private struct FixtureProcessInspector: AntigravityProcessInspector {
     let processes: [AntigravityServerProcess]
     var ports: [Int] = []
     var failsPortInspection = false
+    var psOutput: String?
 
-    func listProcesses() async throws -> [AntigravityServerProcess] { processes }
+    func listProcesses() async throws -> [AntigravityServerProcess] {
+        if let psOutput { return try AntigravityProcessDiscovery.discoverProcesses(from: psOutput) }
+        return processes
+    }
     func listeningPorts(for pid: Int32) async throws -> [Int] {
         if failsPortInspection { throw FixtureFailure.transport }
         return ports

@@ -83,6 +83,8 @@ final class LoopbackAntigravityTransport: AntigravityRPCTransport {
 final class AntigravityLocalClient: GeminiUsageClient {
     enum ClientError: LocalizedError, Equatable {
         case antigravityNotRunning
+        case languageServerNotReady
+        case missingCSRFToken
         case noListeningPort
         case unauthenticated
         case invalidResponse
@@ -91,7 +93,11 @@ final class AntigravityLocalClient: GeminiUsageClient {
         var errorDescription: String? {
             switch self {
             case .antigravityNotRunning:
-                return "未检测到运行中的 Google Antigravity。请先启动 Antigravity 并登录账号。"
+                return "没有找到 Google Antigravity 的本地额度服务。请打开 Antigravity 并登录后重新检测。"
+            case .languageServerNotReady:
+                return "检测到 Antigravity 已打开，但本地额度服务还没就绪。请等 Antigravity 加载完成后重新检测。"
+            case .missingCSRFToken:
+                return "已找到 Antigravity 本地服务，但它没有提供读取额度所需的令牌。可在 Antigravity 的 Models & Usage 查看额度。"
             case .noListeningPort:
                 return "已检测到 Antigravity，但未找到可用的本地服务端口，请稍后刷新重试。"
             case .unauthenticated:
@@ -143,6 +149,10 @@ final class AntigravityLocalClient: GeminiUsageClient {
         let processes: [AntigravityServerProcess]
         do {
             processes = try await inspector.listProcesses()
+        } catch AntigravityProcessDiscovery.Unavailable.languageServerNotReady {
+            throw ClientError.languageServerNotReady
+        } catch AntigravityProcessDiscovery.Unavailable.missingCSRFToken {
+            throw ClientError.missingCSRFToken
         } catch is CancellationError {
             throw CancellationError()
         } catch {

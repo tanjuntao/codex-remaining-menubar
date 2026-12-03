@@ -6,13 +6,17 @@ struct GeminiQuotaCard: View {
     var body: some View {
         let geminiPools = snapshot.geminiPools
         let primaryPools = geminiPools.isEmpty ? snapshot.pools : geminiPools
-        let otherPools = snapshot.otherPools
+        let otherPools = geminiPools.isEmpty ? [] : snapshot.otherPools
 
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Gemini 剩余额度")
                     .font(.callout.weight(.semibold))
-                if let email = snapshot.accountEmail {
+                if snapshot.source == .cli {
+                    Text("来源：Antigravity CLI")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if let email = snapshot.accountEmail {
                     Text(email)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -20,20 +24,16 @@ struct GeminiQuotaCard: View {
             }
 
             ForEach(primaryPools) { pool in
-                poolRows(pool, showName: primaryPools.count > 1)
+                poolRows(pool, showName: primaryPools.count > 1 || geminiPools.isEmpty)
             }
 
             if !otherPools.isEmpty {
                 Divider()
-                DisclosureGroup("其他模型池（\(otherPools.count)）") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        ForEach(otherPools) { pool in
-                            poolRows(pool, showName: true)
-                        }
-                    }
-                    .padding(.top, 8)
+                Text("其他模型池")
+                    .font(.callout.weight(.semibold))
+                ForEach(otherPools) { pool in
+                    poolRows(pool, showName: true)
                 }
-                .font(.caption)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
